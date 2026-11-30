@@ -1,0 +1,208 @@
+import random
+from itertools import islice
+
+import matplotlib
+matplotlib.use("Agg")
+
+import matplotlib.pyplot as plt
+import numpy as np
+import streamlit as st
+import sympy as sp
+from streamlit.runtime import exists
+
+from assistant.parser import parse_expression, parse_ode
+from assistant.plots import slope_field, solution_family
+from assistant.practice import _ode_text, check_answer, hints, random_constant_coeff, random_rhs
+from assistant.solver import solve, sympy_reference
+
+C = sp.symbols("C1:10")
+NICE = {
+    "first_order_linear": "Integrating factor",
+    "separable": "Separation of variables",
+    "homogeneous": "Homogeneous: u = y/x",
+    "missing_y": "Missing y: z = y'",
+    "char_poly": "Characteristic polynomial",
+    "undetermined": "Undetermined coefficients",
+    "variation": "Variation of parameters",
+    "power_series": "Power series",
+    "reduction": "Reduction of order",
+}
+
+EXAMPLES = [
+    "y'' + 9y = 6tan(3x)",
+    "y' + x^3 y = x^3",
+    "y' = 2x(1 + y^2)",
+    "y'' + 3y' + 2y = cos(3x)",
+    "y' = (x^2 + y^2)/(x y)",
+    "y'' - 2x y' + 4y = 0",
+]
+PREFIX = {"y": "y =", "y_h": "y_h =", "series": r"y \approx"}
+
+st.set_page_config(page_title="ODE study assistant", page_icon="∂", layout="wide")
+
+@st.cache_resource(show_spinner="Solving…")
+def cached_solve(text):
+    return solve(text)
+
+@st.cache_resource(show_spinner="Asking SymPy…")
+def cached_reference(text):
+    return sympy_reference(parse_ode(text))
+# ---------------------------------------------------------------- solve & plot
+
+def show_methods(R):
+    if not R.methods:
+        st.warning("No method from the notes fits (yet!). Add one in methods/ and classifier.py")
+        return
+    for r in R.methods:
+        with st.expander(NICE.get(r.name, r.name), expanded=True):
+            st.caption(r.reason)
+            for label, expr in r.notes:
+                if expr is None:
+                    st.write(label)
+                else:
+                    st.markdown(f"`{label}`")
+                    st.latex(sp.latex(expr))
+            if r.error:
+                st.error(f"Method failed: {r.error}")
+            for s in r.solutions:
+                st.latex(f"{PREFIX[s.kind]} {sp.latex(s.expr)}")
+                if s.verified is True:
+                    st.success("Verified: plugging it back into the ODE works.", icon="✅")
+                elif s.verified is False:
+                    st.warning("Could not verify this solution.", icon="⚠️")
+                else:
+                    st.caption("Truncated series, not checked.")
+
+def show_plot(R):
+    A = R.analysis
+    c1, c2 = st.columns(2)
+    xr = c1.slider("x range", -10.0, 10.0, (-3.0, 3.0))
+
+    if A.order == 1 and A.G is not None:
+        yr = c2.slider("y range", -10.0, 10.0, (-3.0, 3.0))
+        n = st.slider("Number of solution curves", 1, 15, 7)
+        x0 = (xr[0] + xr[1]) / 2
+        fig = slope_field(A.G, xr, yr, starts=[(x0, y0) for y0 in np.linspace(*yr, n)], show=False)
+    else:
+        # Prefer a full solution y = y_h + y_p over y_h only
+        candidates = [s.expr for r in R.methods for s in r.solutions if s.kind == "y"]
+        if not candidates:
+            st.info("No closed-form general solution to plot.")
+            return
+        spread = c2.slider("C1 varies from -a to a", 0.5, 5.0, 2.0)
+        values = tuple(np.round(np.linspace(-spread, spread, 7), 2))
+        fig = solution_family(candidates[-1], values=values, x_range=xr, show=False)
+        st.caption("Other constants are fixed at 1.")
+
+    st.pyplot(fig)
+    plt.close(fig)
+
+def solve_page():
+    st.session_state.setdefault("ode", EXAMPLES[0])
+    st.sidebar.subheader("Examples")
+    for ex in EXAMPLES:
+        st.sidebar.button(ex, on_click=lambda e=ex: st.session_state.update(ode=e))
+
+    st.title("solve and ODE")
+    text = st.text_input("Your ODE", key="ode", placeholder="y'' + 9y = 6tan(3x)")
+    if not text.strip():
+        return
+    try:
+        ode = parse_ode(text)
+    except Exception as e:
+        st.error(f"Couldn't parse that: {e}")
+        return
+    st.latex(sp.latex(ode))
+
+    R = cached_solve(text)
+    st.markdown(f"**Type:** {R.description}")
+
+    t_methods, t_plot, t_sympy = st.tabs(["Methods", "Plot", "Compare with SymPy"])
+    with t_methods:
+        show_methods(R)
+    with t_plot:
+        show_plot(R)
+    with t_sympy:
+        if st.button("Run sympy.dslove"):
+            hint_list, sol, err = cached_reference(text)
+            st.write("classify_ode:", hint_list)
+            if err:
+                st.error(f"dsolve failed: {err}")
+            else:
+                st.latex(sp.latex(sol))
+
+# -------------------------------------------------------------------- practice
+
+def new_question():
+    coeffs, kind = random_constant_coeff()
+    b = random_rhs(coeffs) if random.random() < 0.5 else 0
+    st.session_state.q = dict(coeffs=coeffs, kind=kind, b=b, hints=0, done=False)
+    st.session_state.asked += 1
+
+def practice_page():
+    ss = st.session_state
+    ss.setdefault("score", 0)
+    ss.setdefault("asked", 0)
+    if "q" not in ss:
+        new_question()
+    q = ss.q
+
+    st.title("Practice")
+    score_box = st.empty()
+    st.latex(sp.latex(parse_ode(_ode_text(q["coeffs"], q["b"]))))
+    st.caption("Write y with constants C1, C2, e.g.  C1 e^(2x) + C2 x e^(2x)")
+
+    with st.form("answer"):
+        text = st.text_input("y =")
+        submitted = st.form_submit_button("Check")
+    if submitted and text.strip():
+        try:
+            ans = parse_expression(text, {f"C{k}": C[k - 1] for k in range(1, 10)})
+        except Exception as e:
+            st.error(f"Couldn't parse that: {e}")
+        else:
+            st.latex("y = " + sp.latex(ans))
+            ok, why = check_answer(q["coeffs"], q["b"], ans)
+            if ok:
+                if not q["done"]:
+                    ss.score += 1
+                    q["done"] = True
+                st.success(f"{why}  (root type: {q['kind']})")
+            else:
+                st.error(why)
+
+    c1, c2, c3 = st.columns(3)
+    if c1.button("Hint"):
+        q["hints"] += 1
+    if c2.button("Show answer"):
+        q["hints"], q["done"] = 99, True
+    c3.button("Next question", on_click=new_question)
+
+    for h in islice(hints(q["coeffs"], q["b"]), q["hints"]):
+        st.info(h)
+
+    score_box.metric("Solved", f"{ss.score} / {ss.asked}")
+
+# ----------------------------------------------------------------------- help
+
+def help_page():
+    st.title("Syntax")
+    st.markdown("""
+| You type | Meaning |
+|---|---|
+| `y`, `y'`, `y''` | y, y′, y″ |
+| `x^2` | x² |
+| `2x`, `3y'` | 2·x, 3·y′ (implicit multiplication) |
+| `e^x` or `exp(x)` | eˣ |
+| `sin(x)`, `tan(3x)`, `pi` | the usual functions/constants |
+| `=` | separates the sides (missing ⇒ `= 0`) |
+""")
+
+
+# ------------------------------------------------------------------ entry point
+# Must be at the top level (no indentation): Streamlit runs this file top to bottom.
+if not exists():
+    raise SystemExit("Run me with:  streamlit run gui.py")
+
+page = st.sidebar.radio("Mode", ["Solve & plot", "Practice", "Syntax help"])
+{"Solve & plot": solve_page, "Practice": practice_page, "Syntax help": help_page}[page]()

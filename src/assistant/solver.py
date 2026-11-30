@@ -1,4 +1,5 @@
 import sympy as sp
+from dataclasses import dataclass, field
 
 from assistant.classifier import Analysis, Y, analyze, describe
 from assistant.parser import parse_ode
@@ -15,40 +16,66 @@ from methods.power_series import power_series_solution
 from methods.variation_of_parameters import variation_of_parameters
 from methods.wronksian_undetermined_coefficients import undetermined_coefficients
 
+@dataclass
+class Solution:
+    expr: sp.Expr
+    kind: str
+    verified: bool | None
+
+
+@dataclass
+class MethodResult:
+    name: str
+    reason: str
+    notes: list = field(default_factory=list)
+    solutions: list = field(default_factory=list)
+    error: str | None = None
+
+
+@dataclass
+class Report:
+    ode: sp.Eq
+    analysis: Analysis
+    description: str
+    methods: list
+
 x = sp.symbols('x')
 y = sp.Function('y')
 
-def run_method(name: str, A: Analysis):
+def _print_note(label, expr=None):
+    print(f"  {label}" if expr is None else f"  {label} {expr}")
+
+def run_method(name: str, A: Analysis, log: _print_note):
     if name == "first_order_linear":
         return [first_order_linear(A.coeffs[0], A.b)]
 
     if name == "separable":
         parts = sp.separatevars(A.G, symbols=[x, Y], dict=True)
         implicit, explicit = separable(1 / parts[Y], parts["coeff"] * parts[x])
-        print("  implicit:", implicit)
+        log("  implicit:", implicit)
         return explicit
 
     if name == "homogeneous":
         g, f = sp.fraction(sp.together(A.G))
         implicit_u, sols = homogeneous_first_order(f, g)
-        print("  in u = y/x:", implicit_u)
+        log("  in u = y/x:", implicit_u)
         return sols
 
     if name == "missing_y":
         return second_order_missing_y(A.F2)
 
     if name == "char_poly":
-        print("  P(t) =", sp.factor(char_poly(A.coeffs)))
+        log("  P(t) =", sp.factor(char_poly(A.coeffs)))
         return [general_solution(constant_coeff_basis(A.coeffs))]
 
     if name == "undetermined":
         yp = undetermined_coefficients(A.coeffs, A.b)
-        print("  y_p =", yp)
+        log("  y_p =", yp)
         return [general_solution(constant_coeff_basis(A.coeffs), yp)]
 
     if name == "variation":
         yp = variation_of_parameters(constant_coeff_basis(A.coeffs), A.b)
-        print("  y_p =", yp)
+        log("  y_p =", yp)
         return [general_solution(constant_coeff_basis(A.coeffs), yp)]
 
     if name == "power_series":
@@ -58,7 +85,7 @@ def run_method(name: str, A: Analysis):
         return [c0 *y0 + c1 * y1]
 
     if name == "reduction":
-        print("   (needs a known solution φ - call reduction_of_order(a1, a0, φ) yourself)")
+        log("   (needs a known solution φ - call reduction_of_order(a1, a0, φ) yourself)")
         return []
     raise ValueError(name)
 
@@ -76,34 +103,58 @@ def verify(A: Analysis, sol, rhs=None) -> bool:
     except Exception:
         return False
 
-def explain(text: str, compare_with_sympy: bool = True):
-    ode = parse_ode(text)
-    print("\nOde:")
-    sp.pprint(ode)
-    A = analyze(ode)
-    print("\nType:", describe(A))
 
-    if not A.methods:
-        print("No method from the notes fits. (Yet! Add one in methods/ and in classifier.py)")
+def solve(text: str) -> Report:
+    ode = parse_ode(text)
+    A = analyze(ode)
+    results = []
     for name, reason in A.methods:
-        print(f"\n▶ {name}: {reason}")
+        r = MethodResult(name, reason)
         try:
-            sols = run_method(name, A)
-        except Exception as e:  # a method failing is also a lesson
-            print(f"   ✗ failed: {type(e).__name__}: {e}")
+            sols = run_method(name, A, log=lambda label, expr=None: r.notes.append((label, expr)))
+        except Exception as e:
+            r.error = f"{type(e).__name__}"
+            results.append(r)
             continue
         for s in sols:
             if name == "power_series":
-                print(f"   y ≈ {s}   [truncated series]")
-            elif name == "char_poly" and A.b != 0:  # only the homogeneous part
-                print(f"   y_h = {s}   [{'✓' if verify(A, s, rhs=0) else '✗'} solves L(y)=0]")
+                r.solutions.append(Solution(s, "series", None))
+            elif name == "char_poly" and A.b != 0:
+                r.solutions.append(Solution(s, "y_h", verify(A, s, rhs=0)))
             else:
-                print(f"   y = {s}   [{'✓' if verify(A, s) else '✗'}]")
+                r.solutions.append(Solution(s, "y", verify(A, s)))
+        results.append(r)
+    return Report(ode, A, describe(A), results)
 
+def sympy_reference(ode: sp.Eq):
+    hints = sp.classify_ode(ode, y(x)), None
+    try:
+        return hints, sp.dsolve(ode, y(x)), None
+    except Exception as e:
+        return hints, None, str(e)
+
+def explain(text: str, compare_with_sympy: bool = True):
+    R = solve(text)
+    print("\nODe:"); sp.pprint(R.ode)
+    print("\nType:", R.description)
+    if not R.methods:
+        print("No method from the notes fits. (Yet! Add one in methods/ and in classifier.py)")
+    for r in R.methods:
+        print(f"\n▶ {r.name}: {r.reason}")
+        for label, expr in r.notes:
+            _print_note(label, expr)
+        if r.error:
+            print(f"   ✗ failed: {r.error}")
+        for s in r.solutions:
+            mark = "✓" if s.verified else "✗"
+            if s.kind == "series":
+                print(f"   y ≈ {s.expr}   [truncated series]")
+            elif s.kind == "y_h":
+                print(f"   y_h = {s.expr}   [{mark} solves L(y)=0]")
+            else:
+                print(f"   y = {s.expr}   [{mark}]")
     if compare_with_sympy:
-        print("\nSymPy classify_ode:", sp.classify_ode(ode, y(x))[:4])
-        try:
-            print("SymPy dsolve:      ", sp.dsolve(ode, y(x)))
-        except Exception as e:
-            print("SymPy dsolve failed:", e)
-    return A
+        hints, sol, err = sympy_reference(R.ode)
+        print("\nnSymPy classify_ode:", hints)
+        print("SymPy dsolve:    ", sol if err is None else f"failed:{err}")
+    return R.analysis
