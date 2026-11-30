@@ -8,7 +8,7 @@ x = sp.symbols('x')
 Y = sp.symbols('Y')
 C = sp.symbols("C1:10")
 
-def slope_field(G, x_range=(-3, 3), y_range=(-3, 3), starts=None, n=21, save=None):
+def slope_field(G, x_range=(-3, 3), y_range=(-3, 3), starts=None, n=21, save=None, show=True):
     g = sp.lambdify((x, Y), G, "numpy")
     X, YY = np.meshgrid(np.linspace(*x_range, n), np.linspace(*y_range, n))
     S = np.broadcast_to(np.asarray(g(X, YY), dtype=float), X.shape)
@@ -27,7 +27,7 @@ def slope_field(G, x_range=(-3, 3), y_range=(-3, 3), starts=None, n=21, save=Non
 
     ax.set(xlim=x_range, ylim=y_range, xlabel="x", ylabel="y", title=f"y' = {G.subs(Y, sp.Symbol('y'))}")
     ax.grid(alpha=0.3)
-    _finish(fig, save)
+    return _finish(fig, save, show)
 
 def _blow_up(y_range, factor=3):
     span = factor * max(abs(y_range[0]), abs(y_range[1]))
@@ -35,7 +35,7 @@ def _blow_up(y_range, factor=3):
     ev.terminal = True
     return ev
 
-def solution_family(general, values=(-2, -1, -0.5, 0, 0.5, 1, 2), x_range=(-3,3), save=None):
+def solution_family(general, values=(-2, -1, -0.5, 0, 0.5, 1, 2), x_range=(-3,3), save=None, show=True):
     consts = sorted(general.free_symbols & set(C), key=str)
     xs = np.linspace(*x_range, 400)
     fig, ax = plt.subplots(figsize=(7, 5))
@@ -47,12 +47,14 @@ def solution_family(general, values=(-2, -1, -0.5, 0, 0.5, 1, 2), x_range=(-3,3)
         ax.plot(xs, ys, label=f"{consts[0]} = {v}" if consts else None)
     ax.set(xlabel="x", ylabel="y", title=f"y = {general}")
     ax.legend(); ax.grid(alpha=0.3)
-    _finish(fig, save)
+
+    return _finish(fig, save, show)
     
-def _finish(fig, save):
+def _finish(fig, save, show = True):
     fig.tight_layout()
     if save:
         fig.savefig(save, dpi=120)
-        plt.close(fig)
-    else:
+        plt.close()
+    if show and not save:
         plt.show()
+    return fig
