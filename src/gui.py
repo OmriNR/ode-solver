@@ -13,6 +13,7 @@ from streamlit.runtime import exists
 from assistant.parser import parse_expression, parse_ode
 from assistant.plots import slope_field, solution_family
 from assistant.practice import _ode_text, check_answer, hints, random_constant_coeff, random_rhs
+from assistant.classifier import analyze
 from assistant.solver import solve, sympy_reference
 
 C = sp.symbols("C1:10")
@@ -35,14 +36,19 @@ EXAMPLES = [
     "y'' + 3y' + 2y = cos(3x)",
     "y' = (x^2 + y^2)/(x y)",
     "y'' - 2x y' + 4y = 0",
+    "y'' + y = 0",
 ]
 PREFIX = {"y": "y =", "y_h": "y_h =", "series": r"y \approx"}
 
 st.set_page_config(page_title="ODE study assistant", page_icon="∂", layout="wide")
 
+@st.cache_resource(show_spinner="Analysing…")
+def cached_analyze(text):
+    return analyze(parse_ode(text))
+
 @st.cache_resource(show_spinner="Solving…")
-def cached_solve(text):
-    return solve(text)
+def cached_solve(text, methods, series_terms):
+    return solve(text, methods, series_terms)
 
 @st.cache_resource(show_spinner="Asking SymPy…")
 def cached_reference(text):
@@ -51,7 +57,7 @@ def cached_reference(text):
 
 def show_methods(R):
     if not R.methods:
-        st.warning("No method from the notes fits (yet!). Add one in methods/ and classifier.py")
+        st.info("Pick at least one method above.")
         return
     for r in R.methods:
         with st.expander(NICE.get(r.name, r.name), expanded=True):
@@ -87,8 +93,11 @@ def show_plot(R):
         # Prefer a full solution y = y_h + y_p over y_h only
         candidates = [s.expr for r in R.methods for s in r.solutions if s.kind == "y"]
         if not candidates:
-            st.info("No closed-form general solution to plot.")
-            return
+            candidates = [s.expr for r in R.methods for s in r.solutions if s.kind == "series"]
+            if not candidates:
+                st.info("No general solution to plot.")
+                return
+            st.caption("Plotting the truncated power series: only accurate near x = 0.")
         spread = c2.slider("C1 varies from -a to a", 0.5, 5.0, 2.0)
         values = tuple(np.round(np.linspace(-spread, spread, 7), 2))
         fig = solution_family(candidates[-1], values=values, x_range=xr, show=False)
@@ -114,7 +123,18 @@ def solve_page():
         return
     st.latex(sp.latex(ode))
 
-    R = cached_solve(text)
+    A = cached_analyze(text)
+    options = [name for name, _ in A.methods]
+    if not options:
+        st.warning("No method from the notes fits (yet!). Add one in methods/ and classifier.py")
+        return
+    chosen = st.multiselect(f"Methods that fit this ODE ({len(options)} found) - choose which to run",
+                            options, default=options, format_func=lambda n: NICE.get(n, n))
+    series_terms = 8
+    if "power_series" in chosen:
+        series_terms = st.slider("Power series: number of terms", 4, 20, 8)
+
+    R = cached_solve(text, tuple(chosen), series_terms)
     st.markdown(f"**Type:** {R.description}")
 
     t_methods, t_plot, t_sympy = st.tabs(["Methods", "Plot", "Compare with SymPy"])

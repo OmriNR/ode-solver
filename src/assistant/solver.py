@@ -38,6 +38,7 @@ class Report:
     analysis: Analysis
     description: str
     methods: list
+    available: list = field(default_factory=list)
 
 x = sp.symbols('x')
 y = sp.Function('y')
@@ -45,7 +46,7 @@ y = sp.Function('y')
 def _print_note(label, expr=None):
     print(f"  {label}" if expr is None else f"  {label} {expr}")
 
-def run_method(name: str, A: Analysis, log: _print_note):
+def run_method(name: str, A: Analysis, log=_print_note, series_terms: int = 8):
     if name == "first_order_linear":
         return [first_order_linear(A.coeffs[0], A.b)]
 
@@ -80,9 +81,14 @@ def run_method(name: str, A: Analysis, log: _print_note):
 
     if name == "power_series":
         a0, a1 = A.coeffs
-        _, y0, y1 = power_series_solution(a1, a0, N=8)
+        c, _, _ = power_series_solution(a1, a0, N=series_terms, b=A.b)
+        for k in range(2, len(c)):
+            log(f"c{k} =", c[k])
         c0, c1 = sp.symbols("c0 c1")
-        return [c0 *y0 + c1 * y1]
+        C1, C2 = sp.symbols("C1 C2")
+        log("C1 = c0 = y(0),  C2 = c1 = y'(0)")
+        y_series = sum(ck * x**k for k, ck in enumerate(c))
+        return [sp.expand(y_series.subs({c0: C1, c1: C2}))]
 
     if name == "reduction":
         log("   (needs a known solution φ - call reduction_of_order(a1, a0, φ) yourself)")
@@ -104,14 +110,17 @@ def verify(A: Analysis, sol, rhs=None) -> bool:
         return False
 
 
-def solve(text: str) -> Report:
+def solve(text: str, methods=None, series_terms: int = 8) -> Report:
+    """Analyse the ODE and run the chosen methods (all applicable ones if methods is None)."""
     ode = parse_ode(text)
     A = analyze(ode)
+    chosen = [(n, why) for n, why in A.methods if methods is None or n in methods]
     results = []
-    for name, reason in A.methods:
+    for name, reason in chosen:
         r = MethodResult(name, reason)
         try:
-            sols = run_method(name, A, log=lambda label, expr=None: r.notes.append((label, expr)))
+            sols = run_method(name, A, log=lambda label, expr=None: r.notes.append((label, expr)),
+                              series_terms=series_terms)
         except Exception as e:
             r.error = f"{type(e).__name__}"
             results.append(r)
@@ -124,7 +133,7 @@ def solve(text: str) -> Report:
             else:
                 r.solutions.append(Solution(s, "y", verify(A, s)))
         results.append(r)
-    return Report(ode, A, describe(A), results)
+    return Report(ode, A, describe(A), results, available=list(A.methods))
 
 def sympy_reference(ode: sp.Eq):
     hints = sp.classify_ode(ode, y(x)), None
@@ -133,11 +142,11 @@ def sympy_reference(ode: sp.Eq):
     except Exception as e:
         return hints, None, str(e)
 
-def explain(text: str, compare_with_sympy: bool = True):
-    R = solve(text)
+def explain(text: str, compare_with_sympy: bool = True, methods=None, series_terms: int = 8):
+    R = solve(text, methods, series_terms)
     print("\nODe:"); sp.pprint(R.ode)
     print("\nType:", R.description)
-    if not R.methods:
+    if not R.available:
         print("No method from the notes fits. (Yet! Add one in methods/ and in classifier.py)")
     for r in R.methods:
         print(f"\n▶ {r.name}: {r.reason}")

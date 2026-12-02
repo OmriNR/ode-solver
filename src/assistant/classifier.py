@@ -84,14 +84,22 @@ def _suggest(A: Analysis):
             m.append(("variation", "variation of parameters always works once y_h is known "
                                    "(u_i' from Cramer's rule)."))
 
-    if A.linear and A.order == 2 and not A.constant and A.b == 0:
+    if A.linear and A.order == 2:
         a0, a1 = A.coeffs
-        if all(sp.limit(a, x, 0).is_finite for a in (a0, a1)):
-            m.append(("power_series", "variable coefficients, analytic at x0 = 0: "
-                                      "y = Σ c_k x^k and solve the recurrence."))
-        m.append(("reduction", "if you can guess one solution φ, reduction of order (y = uφ) "
-                               "gives the second one."))
+        if all(_finite_at_0(f) for f in (a0, a1, A.b)):
+            extra = "" if A.b == 0 else ", expand b(x) too"
+            m.append(("power_series", f"coefficients analytic at x0 = 0: "
+                                      f"y = Σ c_k x^k{extra} and solve the recurrence."))
+        if not A.constant and A.b == 0:
+            m.append(("reduction", "if you can guess one solution φ, reduction of order (y = uφ) "
+                                   "gives the second one."))
     return m
+
+def _finite_at_0(f):
+    try:
+        return bool(sp.limit(f, x, 0).is_finite)
+    except Exception:
+        return False
 
 def describe(A: Analysis) -> str:
     kind = "linear" if A.linear else "non-linear"

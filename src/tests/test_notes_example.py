@@ -62,3 +62,28 @@ def test_parser_and_classifier():
     names = [m for m, _ in A.methods]
     assert A.order == 2 and A.linear and A.constant
     assert "variation" in names and "undetermined" not in names
+
+def test_power_series_offered_for_constant_coefficients():
+    A = analyze(parse_ode("y'' + y = 0"))
+    names = [m for m, _ in A.methods]
+    assert "char_poly" in names and "power_series" in names
+
+
+def test_power_series_y_pp_plus_y_is_cos_and_sin():
+    _, y0, y1 = power_series_solution(0, 1, N=10)
+    assert y0 == sp.series(sp.cos(x), x, 0, 10).removeO()
+    assert y1 == sp.series(sp.sin(x), x, 0, 10).removeO()
+
+
+def test_power_series_non_homogeneous():
+    # y'' + y = x with y(0)=0, y'(0)=1 is exactly y = x
+    c, _, _ = power_series_solution(0, 1, N=8, b=x)
+    c0, c1 = sp.symbols("c0 c1")
+    assert sum(ck * x**k for k, ck in enumerate(c)).subs({c0: 0, c1: 1}) == x
+
+
+def test_solve_runs_only_chosen_methods():
+    from assistant.solver import solve
+    R = solve("y'' + y = 0", methods=["power_series"])
+    assert [r.name for r in R.methods] == ["power_series"]
+    assert {n for n, _ in R.available} >= {"char_poly", "power_series"}
