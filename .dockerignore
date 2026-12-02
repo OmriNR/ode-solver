@@ -1,0 +1,18 @@
+# Version control and IDE
+.git
+.gitignore
+.idea
+
+# Local virtual environment: uv creates a fresh one inside the image
+.venv
+
+# Python caches
+__pycache__/
+**/__pycache__/
+*.pyc
+.pytest_cache/
+
+# Docker files themselves (not needed inside the image)
+Dockerfile
+.dockerignore
+compose.yaml
