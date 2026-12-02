@@ -6,7 +6,8 @@ from assistant.solver import explain, run_method
 
 HELP = """
 commands:
-  <ode>               analyse + solve, e.g.   y'' + 9y = 6tan(3x)
+  <ode>               analyse, choose methods, solve, e.g.   y'' + 9y = 6tan(3x)
+  all <ode>           solve with every method that fits (no prompt)
   plot <ode>          slope field (1st order) or family of solutions (higher order)
   practice [n]        n random questions (default 3)
   help                this text
@@ -25,6 +26,20 @@ def plot(text):
         solution_family(run_method(best, A)[0])
     else:
         print("don't know how to plot that one yet")
+
+
+def choose_methods(text):
+    A = analyze(parse_ode(text))
+    if len(A.methods) <= 1:
+        return None
+    print("Methods that fit:")
+    for i, (name, reason) in enumerate(A.methods, 1):
+        print(f"  {i}. {name:<20} {reason}")
+    pick = input("Choose (e.g. 1,3 - Enter for all): ").strip()
+    if not pick:
+        return None
+    idx = {int(p) for p in pick.replace(",", " ").split()}
+    return [name for i, (name, _) in enumerate(A.methods, 1) if i in idx]
 
 
 def main():
@@ -46,8 +61,10 @@ def main():
                 plot(rest)
             elif cmd == "practice":
                 quiz(int(rest) if rest else 3)
+            elif cmd == "all":
+                explain(rest)
             else:
-                explain(line)
+                explain(line, methods=choose_methods(line))
         except Exception as e:
             print(f"error: {type(e).__name__}: {e}")
 
