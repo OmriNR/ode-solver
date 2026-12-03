@@ -93,6 +93,10 @@ def _suggest(A: Analysis):
         if not A.constant and A.b == 0:
             m.append(("reduction", "if you can guess one solution φ, reduction of order (y = uφ) "
                                    "gives the second one."))
+
+    if A.linear and A.constant and (A.b == 0 or _in_guess_table(A.b)):
+        m.append(("laplace", "constant coefficients: transform, solve for Y(s) algebraically, "
+                             "partial fractions, inverse transform. C_k = y^(k-1)(0)."))
     return m
 
 def _finite_at_0(f):
