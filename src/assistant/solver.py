@@ -11,6 +11,7 @@ from methods.first_order_equations import (
     second_order_missing_y,
     separable
 )
+from methods.laplace_trasform import laplace_solve
 
 from methods.power_series import power_series_solution
 from methods.variation_of_parameters import variation_of_parameters
@@ -93,6 +94,14 @@ def run_method(name: str, A: Analysis, log=_print_note, series_terms: int = 8):
     if name == "reduction":
         log("   (needs a known solution φ - call reduction_of_order(a1, a0, φ) yourself)")
         return []
+
+    if name == "laplace":
+        Y, parts, sol = laplace_solve(A.coeffs, A.b)
+        log("Y(s) =", Y)
+        log("partial fractions:", parts)
+        log("C1 = y(0), C2 = y'(0), ...")
+        return [sol]
+
     raise ValueError(name)
 
 def verify(A: Analysis, sol, rhs=None) -> bool:

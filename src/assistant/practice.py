@@ -4,6 +4,7 @@ import sympy as sp
 
 from assistant.parser import parse_expression
 from methods.constant_coefficients import apply_L, char_poly, constant_coeff_basis, general_solution
+from methods.laplace_trasform import initial_terms, laplace, laplace_solve, s, s_poly
 from methods.wronksian_undetermined_coefficients import undetermined_coefficients, wronskian
 
 x, t = sp.symbols("x t")
@@ -88,5 +89,80 @@ def quiz(rounds=3, with_rhs=True, rng=random):
             if ok:
                 score += 1
                 print(f"  (root type was: {kind})")
+                break
+    print(f"\nScore: {score}/{rounds}")
+
+# ------------------------------------------------------------ Laplace: IVPs
+
+def random_ivp(rng=random):
+    """A constant-coefficient ODE with initial conditions y(0), y'(0)."""
+    coeffs, kind = random_constant_coeff(rng)
+    b = random_rhs(coeffs, rng) if rng.random() < 0.5 else 0
+    ics = [rng.randint(-3, 3) for _ in coeffs]
+    return coeffs, b, ics, kind
+
+
+def ivp_text(coeffs, b, ics):
+    conds = ", ".join(f"y{chr(39) * k}(0) = {v}" for k, v in enumerate(ics))
+    return f"{_ode_text(coeffs, b)},   {conds}"
+
+
+def ivp_solution(coeffs, b, ics):
+    _, _, sol = laplace_solve(coeffs, b)
+    return sp.simplify(sol.subs(dict(zip(C, ics))))
+
+
+def check_ivp_answer(coeffs, b, ics, answer: sp.Expr):
+    """A correct IVP answer has no free constants, solves the ODE and matches every y^(k)(0)."""
+    extra = answer.free_symbols - {x}
+    if extra:
+        return False, f"an IVP has ONE solution - find the constants ({', '.join(map(str, extra))}) from the initial conditions"
+    if sp.simplify(apply_L(coeffs, answer) - b) != 0:
+        return False, "it does not satisfy the equation (plug it in and see what's left)"
+    for k, v in enumerate(ics):
+        got = sp.simplify(sp.diff(answer, x, k).subs(x, 0))
+        if got != v:
+            return False, f"y{chr(39) * k}(0) should be {v}, yours gives {got}"
+    return True, "correct!"
+
+
+def laplace_hints(coeffs, b, ics):
+    sub = dict(zip(C, ics))
+    B = laplace(b) if b != 0 else 0
+    P = s_poly(coeffs)
+    I = sp.expand(initial_terms(coeffs).subs(sub))
+    yield f"Transform the right side: B(s) = L{{{b}}} = {B}"
+    yield f"Transform the left side: ({P})·Y(s) - ({I}) = {B}"
+    Y = sp.factor(sp.together((B + I) / P))
+    yield f"Solve for Y: Y(s) = {Y}"
+    yield f"Partial fractions: Y(s) = {sp.apart(Y, s)}"
+    yield f"Inverse transform: y = {ivp_solution(coeffs, b, ics)}"
+
+
+def quiz_laplace(rounds=3, rng=random):
+    score = 0
+    for i in range(rounds):
+        coeffs, b, ics, kind = random_ivp(rng)
+        print(f"\nQuestion {i + 1}:   {ivp_text(coeffs, b, ics)}")
+        print("Solve with the Laplace transform. Type y (no constants).  'h' = hint, 's' = show answer")
+        hint_iter = laplace_hints(coeffs, b, ics)
+        while True:
+            text = input("y = ").strip()
+            if text == "h":
+                print("  hint:", next(hint_iter, "no more hints - try 's'"))
+                continue
+            if text == "s":
+                for h in laplace_hints(coeffs, b, ics):
+                    print("  ", h)
+                break
+            try:
+                ans = parse_expression(text)
+            except Exception as e:
+                print("  couldn't parse that:", e)
+                continue
+            ok, why = check_ivp_answer(coeffs, b, ics, ans)
+            print("  ✓" if ok else "  ✗", why)
+            if ok:
+                score += 1
                 break
     print(f"\nScore: {score}/{rounds}")

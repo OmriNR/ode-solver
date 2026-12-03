@@ -12,7 +12,10 @@ from streamlit.runtime import exists
 
 from assistant.parser import parse_expression, parse_ode
 from assistant.plots import slope_field, solution_family
-from assistant.practice import _ode_text, check_answer, hints, random_constant_coeff, random_rhs
+from assistant.practice import (
+    _ode_text, check_answer, check_ivp_answer, hints, laplace_hints,
+    random_constant_coeff, random_ivp, random_rhs
+)
 from assistant.classifier import analyze
 from assistant.solver import solve, sympy_reference
 
@@ -27,6 +30,7 @@ NICE = {
     "variation": "Variation of parameters",
     "power_series": "Power series",
     "reduction": "Reduction of order",
+    "laplace": "Laplace transform"
 }
 
 EXAMPLES = [
@@ -37,6 +41,7 @@ EXAMPLES = [
     "y' = (x^2 + y^2)/(x y)",
     "y'' - 2x y' + 4y = 0",
     "y'' + y = 0",
+    "y'' + 4y = sin(x)"
 ]
 PREFIX = {"y": "y =", "y_h": "y_h =", "series": r"y \approx"}
 
@@ -153,24 +158,55 @@ def solve_page():
 
 # -------------------------------------------------------------------- practice
 
+TOPICS = ["General solution", "Laplace IVP"]
+
+
 def new_question():
-    coeffs, kind = random_constant_coeff()
-    b = random_rhs(coeffs) if random.random() < 0.5 else 0
-    st.session_state.q = dict(coeffs=coeffs, kind=kind, b=b, hints=0, done=False)
+    topic = st.session_state.get("topic", TOPICS[0])
+    if topic == "Laplace IVP":
+        coeffs, b, ics, kind = random_ivp()
+    else:
+        coeffs, kind = random_constant_coeff()
+        b = random_rhs(coeffs) if random.random() < 0.5 else 0
+        ics = None
+    st.session_state.q = dict(topic=topic, coeffs=coeffs, kind=kind, b=b, ics=ics,
+                              hints=0, hint_list=[], done=False)
     st.session_state.asked += 1
+
+
+def _hint_iter(q):
+    if q["topic"] == "Laplace IVP":
+        return laplace_hints(q["coeffs"], q["b"], q["ics"])
+    return hints(q["coeffs"], q["b"])
+
+
+def _shown_hints(q):
+    """Compute hints only once per question (the Laplace ones are slow) and keep them."""
+    if len(q["hint_list"]) < q["hints"]:
+        q["hint_list"] = list(islice(_hint_iter(q), q["hints"]))
+        q["hints"] = len(q["hint_list"])    # no more hints than there are
+    return q["hint_list"][:q["hints"]]
+
 
 def practice_page():
     ss = st.session_state
     ss.setdefault("score", 0)
     ss.setdefault("asked", 0)
-    if "q" not in ss:
+    st.title("Practice")
+    st.radio("Topic", TOPICS, key="topic", horizontal=True, on_change=new_question)
+    if "q" not in ss or ss.q.get("topic") != ss.topic:
         new_question()
     q = ss.q
+    laplace = q["topic"] == "Laplace IVP"
 
-    st.title("Practice")
     score_box = st.empty()
     st.latex(sp.latex(parse_ode(_ode_text(q["coeffs"], q["b"]))))
-    st.caption("Write y with constants C1, C2, e.g.  C1 e^(2x) + C2 x e^(2x)")
+    if laplace:
+        conds = r",\quad ".join(f"y{chr(39) * k}(0) = {v}" for k, v in enumerate(q["ics"]))
+        st.latex(conds)
+        st.caption("Solve with the Laplace transform. Write y with NO constants, e.g.  2e^(-x) - x e^(-x)")
+    else:
+        st.caption("Write y with constants C1, C2, e.g.  C1 e^(2x) + C2 x e^(2x)")
 
     with st.form("answer"):
         text = st.text_input("y =")
@@ -182,7 +218,11 @@ def practice_page():
             st.error(f"Couldn't parse that: {e}")
         else:
             st.latex("y = " + sp.latex(ans))
-            ok, why = check_answer(q["coeffs"], q["b"], ans)
+            with st.spinner("Checking…"):
+                if laplace:
+                    ok, why = check_ivp_answer(q["coeffs"], q["b"], q["ics"], ans)
+                else:
+                    ok, why = check_answer(q["coeffs"], q["b"], ans)
             if ok:
                 if not q["done"]:
                     ss.score += 1
@@ -198,8 +238,9 @@ def practice_page():
         q["hints"], q["done"] = 99, True
     c3.button("Next question", on_click=new_question)
 
-    for h in islice(hints(q["coeffs"], q["b"]), q["hints"]):
-        st.info(h)
+    with st.spinner("Working out the hints…"):
+        for h in _shown_hints(q):
+            st.info(h)
 
     score_box.metric("Solved", f"{ss.score} / {ss.asked}")
 
