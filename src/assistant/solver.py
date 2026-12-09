@@ -96,8 +96,8 @@ def run_method(name: str, A: Analysis, log=_print_note, series_terms: int = 8):
         return []
 
     if name == "laplace":
-        Y, parts, sol = laplace_solve(A.coeffs, A.b)
-        log("Y(s) =", Y)
+        Ys, parts, sol = laplace_solve(A.coeffs, A.b)
+        log("Y(s) =", Ys)
         log("partial fractions:", parts)
         log("C1 = y(0), C2 = y'(0), ...")
         return [sol]
@@ -131,7 +131,7 @@ def solve(text: str, methods=None, series_terms: int = 8) -> Report:
             sols = run_method(name, A, log=lambda label, expr=None: r.notes.append((label, expr)),
                               series_terms=series_terms)
         except Exception as e:
-            r.error = f"{type(e).__name__}"
+            r.error = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
             results.append(r)
             continue
         for s in sols:
@@ -145,7 +145,7 @@ def solve(text: str, methods=None, series_terms: int = 8) -> Report:
     return Report(ode, A, describe(A), results, available=list(A.methods))
 
 def sympy_reference(ode: sp.Eq):
-    hints = sp.classify_ode(ode, y(x)), None
+    hints = sp.classify_ode(ode, y(x))
     try:
         return hints, sp.dsolve(ode, y(x)), None
     except Exception as e:
@@ -153,7 +153,7 @@ def sympy_reference(ode: sp.Eq):
 
 def explain(text: str, compare_with_sympy: bool = True, methods=None, series_terms: int = 8):
     R = solve(text, methods, series_terms)
-    print("\nODe:"); sp.pprint(R.ode)
+    print("\nODE:"); sp.pprint(R.ode)
     print("\nType:", R.description)
     if not R.available:
         print("No method from the notes fits. (Yet! Add one in methods/ and in classifier.py)")
@@ -173,6 +173,6 @@ def explain(text: str, compare_with_sympy: bool = True, methods=None, series_ter
                 print(f"   y = {s.expr}   [{mark}]")
     if compare_with_sympy:
         hints, sol, err = sympy_reference(R.ode)
-        print("\nnSymPy classify_ode:", hints)
+        print("\nSymPy classify_ode:", hints)
         print("SymPy dsolve:    ", sol if err is None else f"failed:{err}")
     return R.analysis

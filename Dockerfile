@@ -22,7 +22,7 @@ ENV \
 
 # Install only the dependencies into /app.
 # The project itself is not installed: the app runs straight from src/
-# (gui.py imports `assistant.*` relative to src/), so only the libraries are needed.
+# (gui.py and its pages import `assistant.*`, `ui.*` and `views/` relative to src/), so only the libraries are needed.
 #
 # `UV_LOCKED=1` - makes sure the uv.lock file is in sync with `pyproject.toml`
 # `UV_PROJECT_ENVIRONMENT=/app` - installs the environment into /app
