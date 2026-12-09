@@ -38,28 +38,61 @@ def random_rhs(coeffs, rng=random):
     return rng.choice([x, x**2 + 1, sp.exp(x), sp.exp(-2 * x), sp.sin(x), sp.cos(2 * x), x * sp.exp(x)])
 
 
-def check_answer(coeffs, b, answer: sp.Expr):
+def diagnose_answer(coeffs, b, answer: sp.Expr):
     """A correct general solution must (1) solve the ODE for every value of the
-    constants and (2) have n INDEPENDENT constants (Wronskian of ∂y/∂Ci ≠ 0)."""
+    constants and (2) have n INDEPENDENT constants (Wronskian of ∂y/∂Ci ≠ 0).
+
+    Returns (code, info): code is "ok", "not_solution", "wrong_count" or "dependent"."""
     n = len(coeffs)
     consts = sorted(answer.free_symbols & set(C), key=str)
     if sp.simplify(apply_L(coeffs, answer) - b) != 0:
-        return False, "it does not satisfy the equation (plug it in and see what's left)"
+        return "not_solution", {}
     if len(consts) != n:
-        return False, f"order {n} ⇒ the general solution needs exactly {n} constants, you have {len(consts)}"
+        return "wrong_count", {"need": n, "got": len(consts)}
     parts = [sp.diff(answer, c) for c in consts]
     if sp.simplify(wronskian(parts)) == 0:
-        return False, "your constants are not independent (Wronskian = 0)"
-    return True, "correct!"
+        return "dependent", {}
+    return "ok", {}
+
+
+MESSAGES = {
+    "ok": "correct!",
+    "not_solution": "it does not satisfy the equation (plug it in and see what's left)",
+    "wrong_count": "order {need} ⇒ the general solution needs exactly {need} constants, you have {got}",
+    "dependent": "your constants are not independent (Wronskian = 0)",
+    "has_constants": "an IVP has ONE solution - find the constants ({names}) from the initial conditions",
+    "wrong_ic": "{cond} should be {want}, yours gives {got}",
+}
+
+
+def _message(code, info):
+    return code == "ok", MESSAGES[code].format(**info)
+
+
+def check_answer(coeffs, b, answer: sp.Expr):
+    return _message(*diagnose_answer(coeffs, b, answer))
+
+
+def hint_steps(coeffs, b):
+    """The steps of the solution as (key, value) pairs; hints() formats them as text."""
+    P = char_poly(coeffs)
+    yield "char_poly", P
+    yield "roots", (sp.factor(P), sp.roots(P, t))
+    yield "y_h", general_solution(constant_coeff_basis(coeffs))
+    if b != 0:
+        yield "y_p", undetermined_coefficients(coeffs, b)
 
 
 def hints(coeffs, b):
-    yield f"Characteristic polynomial: P(t) = {char_poly(coeffs)}"
-    yield f"Factored: {sp.factor(char_poly(coeffs))},  roots: {sp.roots(char_poly(coeffs), t)}"
-    yh = general_solution(constant_coeff_basis(coeffs))
-    yield f"y_h = {yh}"
-    if b != 0:
-        yield f"y_p (from the guessing table) = {undetermined_coefficients(coeffs, b)}"
+    for key, v in hint_steps(coeffs, b):
+        if key == "char_poly":
+            yield f"Characteristic polynomial: P(t) = {v}"
+        elif key == "roots":
+            yield f"Factored: {v[0]},  roots: {v[1]}"
+        elif key == "y_h":
+            yield f"y_h = {v}"
+        else:
+            yield f"y_p (from the guessing table) = {v}"
 
 
 def quiz(rounds=3, with_rhs=True, rng=random):
@@ -112,31 +145,52 @@ def ivp_solution(coeffs, b, ics):
     return sp.simplify(sol.subs(dict(zip(C, ics))))
 
 
-def check_ivp_answer(coeffs, b, ics, answer: sp.Expr):
-    """A correct IVP answer has no free constants, solves the ODE and matches every y^(k)(0)."""
+def diagnose_ivp_answer(coeffs, b, ics, answer: sp.Expr):
+    """A correct IVP answer has no free constants, solves the ODE and matches every y^(k)(0).
+
+    Returns (code, info): code is "ok", "has_constants", "not_solution" or "wrong_ic"."""
     extra = answer.free_symbols - {x}
     if extra:
-        return False, f"an IVP has ONE solution - find the constants ({', '.join(map(str, extra))}) from the initial conditions"
+        return "has_constants", {"names": ", ".join(sorted(map(str, extra)))}
     if sp.simplify(apply_L(coeffs, answer) - b) != 0:
-        return False, "it does not satisfy the equation (plug it in and see what's left)"
+        return "not_solution", {}
     for k, v in enumerate(ics):
         got = sp.simplify(sp.diff(answer, x, k).subs(x, 0))
         if got != v:
-            return False, f"y{chr(39) * k}(0) should be {v}, yours gives {got}"
-    return True, "correct!"
+            return "wrong_ic", {"k": k, "cond": f"y{chr(39) * k}(0)", "want": v, "got": got}
+    return "ok", {}
+
+
+def check_ivp_answer(coeffs, b, ics, answer: sp.Expr):
+    return _message(*diagnose_ivp_answer(coeffs, b, ics, answer))
+
+
+def laplace_hint_steps(coeffs, b, ics):
+    """The Laplace solution step by step as (key, value) pairs."""
+    sub = dict(zip(C, ics))
+    B = laplace(b) if b != 0 else sp.Integer(0)
+    P = s_poly(coeffs)
+    I = sp.expand(initial_terms(coeffs).subs(sub))
+    yield "B", (b, B)
+    yield "lhs", (P, I, B)
+    Y = sp.factor(sp.together((B + I) / P))
+    yield "Y", Y
+    yield "apart", sp.apart(Y, s)
+    yield "y", ivp_solution(coeffs, b, ics)
 
 
 def laplace_hints(coeffs, b, ics):
-    sub = dict(zip(C, ics))
-    B = laplace(b) if b != 0 else 0
-    P = s_poly(coeffs)
-    I = sp.expand(initial_terms(coeffs).subs(sub))
-    yield f"Transform the right side: B(s) = L{{{b}}} = {B}"
-    yield f"Transform the left side: ({P})·Y(s) - ({I}) = {B}"
-    Y = sp.factor(sp.together((B + I) / P))
-    yield f"Solve for Y: Y(s) = {Y}"
-    yield f"Partial fractions: Y(s) = {sp.apart(Y, s)}"
-    yield f"Inverse transform: y = {ivp_solution(coeffs, b, ics)}"
+    for key, v in laplace_hint_steps(coeffs, b, ics):
+        if key == "B":
+            yield f"Transform the right side: B(s) = L{{{v[0]}}} = {v[1]}"
+        elif key == "lhs":
+            yield f"Transform the left side: ({v[0]})·Y(s) - ({v[1]}) = {v[2]}"
+        elif key == "Y":
+            yield f"Solve for Y: Y(s) = {v}"
+        elif key == "apart":
+            yield f"Partial fractions: Y(s) = {v}"
+        else:
+            yield f"Inverse transform: y = {v}"
 
 
 def quiz_laplace(rounds=3, rng=random):
